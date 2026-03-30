@@ -192,6 +192,151 @@ export const getRecommendedProducts = async (req, res) => {
   }
 };
 
+// Bulk Upload Products
+export const bulkUploadProducts = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: "No file uploaded" });
+    }
+
+    const workbook = xlsx.read(req.file.buffer, { type: "buffer" });
+    const sheetName = workbook.SheetNames[0];
+    const sheet = workbook.Sheets[sheetName];
+    const data = xlsx.utils.sheet_to_json(sheet);
+
+    if (data.length === 0) {
+      return res.status(400).json({ success: false, message: "Excel file is empty" });
+    }
+
+    const validProducts = [];
+    const failedRows = [];
+    const categoriesInDb = await Category.find({});
+    const categoryNames = categoriesInDb.map(c => c.name.toLowerCase());
+    const existingProducts = await Product.find({}).select('name');
+    const existingProductNames = new Set(existingProducts.map(p => p.name.toLowerCase()));
+
+    const allowedUnits = ["per kg", "per unit", "per dozen", "per packet", "per liter", "per 250g", "per 500g"];
+
+    for (const row of data) {
+      const {
+        product_name,
+        product_description,
+        category,
+        price,
+        offer_price,
+        unit,
+        stock_quantity,
+        product_image
+      } = row;
+
+      let errors = [];
+
+      // Compulsory fields check
+      if (!product_name) errors.push("Product Name is required");
+      if (!product_description) errors.push("Product Description is required");
+      if (!category) errors.push("Category is required");
+      if (!price) errors.push("Price is required");
+      if (!offer_price) errors.push("Offer Price is required");
+      if (!unit) errors.push("Unit is required");
+      if (stock_quantity === undefined || stock_quantity === null) errors.push("Stock Quantity is required");
+
+      // Logic checks
+      if (product_name && existingProductNames.has(product_name.toString().trim().toLowerCase())) {
+        errors.push("Product already exists");
+      }
+
+      if (category && !categoryNames.includes(category.toString().trim().toLowerCase())) {
+        errors.push("Category doesn't exist");
+      }
+
+      if (unit && !allowedUnits.includes(unit.toString().trim().toLowerCase())) {
+        errors.push("Invalid unit (allowed: per kg, per unit, per dozen, per packet, per liter, per 250g, per 500g)");
+      }
+
+      if (errors.length > 0) {
+        failedRows.push({ ...row, reason: errors.join(", ") });
+        continue;
+      }
+
+      // Handle Image (Cloudinary)
+      let imageUrls = [];
+      if (product_image) {
+        try {
+          // Always split by comma to handle multiple images
+          const rawImages = product_image.toString().split(/[, ]+/).map(img => img.trim()).filter(img => img.length > 0);
+
+          for (const img of rawImages) {
+            if (img.startsWith("http")) {
+              try {
+                const uploadRes = await cloudinary.uploader.upload(img, {
+                  folder: "products",
+                  resource_type: "auto"
+                });
+                imageUrls.push(uploadRes.secure_url);
+              } catch (err) {
+                console.error(`Failed to upload image ${img}:`, err.message);
+                // Continue with other images if one fails
+              }
+            }
+          }
+        } catch (uploadError) {
+          console.error(`Error processing images for ${product_name}:`, uploadError);
+        }
+      }
+
+      validProducts.push({
+        name: product_name.toString().trim(),
+        description: product_description.toString().trim().split('\n'), // Assume array/split for description if needed
+        category: category.toString().trim(),
+        price: Number(price),
+        offerPrice: Number(offer_price),
+        unit: unit.toString().trim().toLowerCase(),
+        stockQuantity: Number(stock_quantity),
+        image: imageUrls.length > 0 ? imageUrls : ["https://placehold.co/600x400?text=No+Image"],
+        inStock: Number(stock_quantity) > 0
+      });
+
+      // Add to existing names to prevent duplicates within the same batch
+      existingProductNames.add(product_name.toString().trim().toLowerCase());
+    }
+
+    if (validProducts.length > 0) {
+      await Product.insertMany(validProducts);
+    }
+
+    if (failedRows.length > 0) {
+      // Create a response with failed rows
+      const failedWs = xlsx.utils.json_to_sheet(failedRows);
+      const failedWb = xlsx.utils.book_new();
+      xlsx.utils.book_append_sheet(failedWb, failedWs, "Incomplete Data");
+      const buffer = xlsx.write(failedWb, { type: "buffer", bookType: "xlsx" });
+
+      res.setHeader("Content-Disposition", "attachment; filename=incomplete_data.xlsx");
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+
+      // We can't easily return JSON and a file in the same response.
+      // So we'll send the file, and the client will know that if it gets a file, something failed.
+      // BUT the user wants "auto download + download link" which implies a success message + the file.
+      // Usually, we return the file and the frontend handles the download.
+      // To satisfy both, we can return the binary file and some custom headers.
+      res.setHeader("x-success-count", validProducts.length);
+      res.setHeader("x-failed-count", failedRows.length);
+      return res.status(200).send(buffer);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Successfully added ${validProducts.length} products.`,
+      addedCount: validProducts.length,
+      failedCount: 0
+    });
+
+  } catch (error) {
+    console.error("Error in bulkUploadProducts:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
 // get product analytics
 export const getProductAnalytics = async (req, res) => {
   try {
@@ -274,9 +419,15 @@ export const getProductAnalytics = async (req, res) => {
   }
 };
 
+<<<<<<< Updated upstream
 // ──────────────────────────────────────────────────────────────────────────────
 // CATEGORY PRODUCT MANAGEMENT
 // ──────────────────────────────────────────────────────────────────────────────
+=======
+// ----------------------------------------------------
+// NEW APIS: CATEGORY PRODUCT MANAGEMENT
+// ----------------------------------------------------
+>>>>>>> Stashed changes
 
 // delete a single product
 export const deleteProduct = async (req, res) => {

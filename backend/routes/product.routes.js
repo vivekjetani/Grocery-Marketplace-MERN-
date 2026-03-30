@@ -13,8 +13,9 @@ import {
   deleteProductsByCategory,
   transferProducts,
   updateStockQuantity,
+  bulkUploadProducts,
 } from "../controller/product.controller.js";
-import { upload } from "../config/multer.js";
+import { upload, uploadMemory } from "../config/multer.js";
 const router = express.Router();
 
 router.post("/add-product", authSeller, upload.array("image"), addProduct);
@@ -22,6 +23,7 @@ router.get("/list", getProducts);
 router.get("/id/:id", getProductById);
 router.post("/stock", authSeller, changeStock);
 router.post("/update-stock", authSeller, updateStockQuantity);
+router.post("/bulk-upload", authSeller, uploadMemory.single("file"), bulkUploadProducts);
 router.get("/best-sellers", getBestSellers);
 router.get("/recommended", getRecommendedProducts);
 router.get("/analytics/:id", authSeller, getProductAnalytics);
